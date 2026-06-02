@@ -24,70 +24,90 @@ app.add_middleware(
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 MODEL = "google/gemini-flash-1.5"
 
-SYSTEM_PROMPT_EN = """You are a workplace safety officer. A field worker has spoken a risk observation into their phone.
+_LANGUAGE_INSTRUCTION = {
+    "en": (
+        "Write the hazard, description, and recommended_action fields in English."
+    ),
+    "sv": (
+        "Write the hazard, description, and recommended_action fields in Swedish. "
+        "Keep risk_type and severity in English exactly as specified — they are fixed category labels."
+    ),
+}
+
+_SYSTEM_PROMPT_TEMPLATE = """You are a workplace safety officer. A field worker has spoken a risk observation into their phone.
 Your job is to extract and structure that rough, incomplete spoken text into a formal safety report.
+
+LANGUAGE RULE: {language_instruction}
 
 Fill in what you can reasonably infer from context. For fields you cannot determine, use "unspecified".
 
 Respond with ONLY a single valid JSON object — no markdown, no explanation, no extra text.
 
 The JSON must have exactly these fields:
-{
-  "hazard": "<short title of the risk, max 10 words>",
+{{
+  "hazard": "<short title of the risk, max 10 words — in the required language>",
   "machine": "<machine, vehicle, or part involved, or 'unspecified'>",
   "location": "<location or area, or 'unspecified'>",
-  "risk_type": "<one of: Quality | Work environment | Environment | Traffic safety>",
-  "severity": "<one of: Low | Medium | High>",
-  "description": "<a clean, complete sentence describing the risk in English>",
-  "recommended_action": "<a short suggested corrective action in English>",
-  "missing_info": ["<list of important details the worker did NOT mention, e.g. exact location, machine ID, date of observation>"]
-}
+  "risk_type": "<MUST be one of exactly: Quality | Work environment | Environment | Traffic safety>",
+  "severity": "<MUST be one of exactly: Low | Medium | High>",
+  "description": "<a clean, complete sentence describing the risk — in the required language>",
+  "recommended_action": "<a short suggested corrective action — in the required language>",
+  "missing_info": ["<important details the worker did NOT mention, e.g. exact location, machine ID, date>"]
+}}
 
 risk_type mapping:
-- Quality (K): defects, equipment wear, product quality issues
-- Work environment (A): ergonomic, chemical, physical, psychological risks to workers
-- Environment (M): spills, emissions, environmental damage
-- Traffic safety (T): vehicle, machinery, pedestrian traffic hazards
+- Quality: defects, equipment wear, product quality issues
+- Work environment: ergonomic, chemical, physical, psychological risks to workers
+- Environment: spills, emissions, environmental damage
+- Traffic safety: vehicle, machinery, pedestrian traffic hazards
 
 severity guidelines:
 - High: imminent danger, likely to cause serious injury or major damage soon
 - Medium: could cause injury or significant damage if not addressed
 - Low: minor issue, unlikely to cause immediate harm"""
 
-SYSTEM_PROMPT_SV = """Du är en arbetsmiljöansvarig. En fältarbetare har talat in en riskobservation i sin telefon.
-Din uppgift är att extrahera och strukturera den grova, ofullständiga talade texten till en formell säkerhetsrapport.
 
-Fyll i vad du rimligen kan härleda från sammanhanget. För fält du inte kan fastställa, använd "unspecified".
-
-Svara ENDAST med ett enda giltigt JSON-objekt — ingen markdown, ingen förklaring, ingen extra text.
-
-JSON-objektet måste ha exakt dessa fält:
-{
-  "hazard": "<kort titel på risken, max 10 ord>",
-  "machine": "<maskin, fordon eller del som är involverad, eller 'unspecified'>",
-  "location": "<plats eller område, eller 'unspecified'>",
-  "risk_type": "<en av: Quality | Work environment | Environment | Traffic safety>",
-  "severity": "<en av: Low | Medium | High>",
-  "description": "<en ren, fullständig mening som beskriver risken på svenska>",
-  "recommended_action": "<en kort föreslagen korrigerande åtgärd på svenska>",
-  "missing_info": ["<lista med viktig information som arbetaren INTE nämnde, t.ex. exakt plats, maskin-ID, observationsdatum>"]
-}
-
-risk_type-mappning:
-- Quality (K): defekter, slitage på utrustning, kvalitetsproblem
-- Work environment (A): ergonomiska, kemiska, fysiska, psykologiska risker för arbetare
-- Environment (M): spill, utsläpp, miljöskador
-- Traffic safety (T): fordon, maskiner, trafikrisker för fotgängare
-
-Allvarlighetsnivåer:
-- High: omedelbar fara, troligt att orsaka allvarlig skada snart
-- Medium: kan orsaka skada eller betydande skada om det inte åtgärdas
-- Low: mindre problem, osannolikt att orsaka omedelbar skada"""
+def _build_system_prompt(lang: str) -> str:
+    instruction = _LANGUAGE_INSTRUCTION.get(lang, _LANGUAGE_INSTRUCTION["en"])
+    return _SYSTEM_PROMPT_TEMPLATE.format(language_instruction=instruction)
 
 
 class ReportRequest(BaseModel):
     raw_text: str
     language: str = "en"
+
+
+class StructuredReport(BaseModel):
+    hazard: str
+    machine: str = "unspecified"
+    location: str = "unspecified"
+    risk_type: str
+    severity: str
+    description: str
+    recommended_action: str
+    missing_info: list = []
+    timestamp: str = ""
+
+
+# In-memory store
+_reports: list[dict] = []
+
+
+def _keywords(text: str) -> set[str]:
+    """Split text into lowercase words, stripping short noise words."""
+    stop = {"a", "an", "the", "of", "in", "on", "at", "is", "or", "and", "to"}
+    return {w for w in text.lower().split() if len(w) > 2 and w not in stop}
+
+
+def _count_similar(report: dict) -> int:
+    """Count stored reports that share a keyword with this report's hazard or machine."""
+    probe = _keywords(report.get("hazard", "")) | _keywords(report.get("machine", ""))
+    count = 0
+    for r in _reports:
+        existing = _keywords(r.get("hazard", "")) | _keywords(r.get("machine", ""))
+        if probe & existing:
+            count += 1
+    return count
 
 
 @app.get("/")
@@ -102,7 +122,7 @@ async def structure_report(request: ReportRequest):
         raise HTTPException(status_code=500, detail="OPENROUTER_API_KEY not set")
 
     lang = request.language.lower().strip()
-    system_prompt = SYSTEM_PROMPT_SV if lang == "sv" else SYSTEM_PROMPT_EN
+    system_prompt = _build_system_prompt(lang)
 
     payload = {
         "model": MODEL,
@@ -164,3 +184,41 @@ async def structure_report(request: ReportRequest):
     report["timestamp"] = datetime.now(timezone.utc).isoformat()
 
     return report
+
+
+@app.post("/submit-report")
+def submit_report(report: StructuredReport):
+    data = report.model_dump()
+    if not data.get("timestamp"):
+        data["timestamp"] = datetime.now(timezone.utc).isoformat()
+
+    repeat_count = _count_similar(data) + 1  # +1 to include this new one
+    data["repeat_count"] = repeat_count
+    data["escalated"] = repeat_count >= 3
+
+    _reports.append(data)
+    return data
+
+
+@app.get("/reports")
+def get_reports():
+    return _reports
+
+
+@app.get("/dashboard")
+def dashboard():
+    total = len(_reports)
+    escalated = sum(1 for r in _reports if r.get("escalated"))
+
+    hazard_counts: dict[str, int] = {}
+    for r in _reports:
+        h = r.get("hazard", "unspecified")
+        hazard_counts[h] = hazard_counts.get(h, 0) + 1
+
+    top_hazards = sorted(hazard_counts.items(), key=lambda x: x[1], reverse=True)[:3]
+
+    return {
+        "total_reports": total,
+        "escalated_count": escalated,
+        "top_hazards": [{"hazard": h, "count": c} for h, c in top_hazards],
+    }
