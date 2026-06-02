@@ -22,7 +22,7 @@ app.add_middleware(
 )
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-MODEL = "google/gemini-flash-1.5"
+MODEL = "google/gemini-2.5-flash"
 
 _LANGUAGE_INSTRUCTION = {
     "en": (
@@ -203,6 +203,13 @@ def submit_report(report: StructuredReport):
 @app.get("/reports")
 def get_reports():
     return _reports
+
+
+@app.post("/clear")
+def clear_reports():
+    _reports.clear()
+    return {"status": "cleared"}
+
 
 
 @app.get("/dashboard")
