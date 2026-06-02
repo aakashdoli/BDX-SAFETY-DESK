@@ -87,6 +87,8 @@ class StructuredReport(BaseModel):
     recommended_action: str
     missing_info: list = []
     timestamp: str = ""
+    photo_url: str = ""
+
 
 
 # In-memory store
