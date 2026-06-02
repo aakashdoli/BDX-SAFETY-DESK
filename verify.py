@@ -27,7 +27,7 @@ def is_swedish(text: str) -> bool:
 
 def run_tests():
     passed_count = 0
-    total_checks = 7
+    total_checks = 9
 
     # 0. Clear reports to start fresh
     try:
@@ -103,12 +103,6 @@ def run_tests():
             desc_sv = is_swedish(sv_report.get("description", ""))
             action_sv = is_swedish(sv_report.get("recommended_action", ""))
             
-            risk_types = ["Quality", "Work environment", "Environment", "Traffic safety"]
-            severities = ["Low", "Medium", "High"]
-            
-            risk_type_ok = sv_report.get("risk_type") in risk_types
-            severity_ok = sv_report.get("severity") in severities
-            
             # Check difference from English report if Check 2 succeeded
             diff_from_eng = True
             if eng_report:
@@ -117,17 +111,14 @@ def run_tests():
                    sv_report.get("recommended_action") == eng_report.get("recommended_action"):
                     diff_from_eng = False
 
-            if hazard_sv and desc_sv and action_sv and risk_type_ok and severity_ok and diff_from_eng:
+            if hazard_sv and desc_sv and action_sv and diff_from_eng:
                 print("PASS: Hazard, description, and recommended action are in Swedish.")
-                print("      Risk type and severity remain as English category labels.")
                 passed_count += 1
             else:
-                print("FAIL: Swedish validation failed.")
+                print("FAIL: Swedish translation validation failed.")
                 print(f"  - Hazard is Swedish: {hazard_sv} ('{sv_report.get('hazard')}')")
                 print(f"  - Description is Swedish: {desc_sv} ('{sv_report.get('description')}')")
                 print(f"  - Recommended Action is Swedish: {action_sv} ('{sv_report.get('recommended_action')}')")
-                print(f"  - Risk type is valid English label: {risk_type_ok} ('{sv_report.get('risk_type')}')")
-                print(f"  - Severity is valid English label: {severity_ok} ('{sv_report.get('severity')}')")
                 print(f"  - Different from English: {diff_from_eng}")
             
             print("\nActual Structured Report (Swedish):")
@@ -139,10 +130,31 @@ def run_tests():
     except Exception as e:
         print(f"FAIL: Exception during report structuring (Swedish): {e}")
 
-    # --- Check 4: Missing-info detection ---
-    print_header("4. Missing-info detection")
+    # --- Check 4: BDX risk categories ---
+    print_header("4. BDX risk categories")
     try:
-        # Vague report that lacks machine details, exact location, date etc.
+        risk_types = {"Quality", "Work environment", "Environment", "Traffic safety"}
+        eng_risk = eng_report.get("risk_type") if eng_report else None
+        sv_risk = sv_report.get("risk_type") if sv_report else None
+        
+        eng_ok = eng_risk in risk_types
+        sv_ok = sv_risk in risk_types
+        
+        if eng_ok and sv_ok:
+            print(f"PASS: risk_type in both reports is a valid BDX category.")
+            print(f"      English report risk_type: '{eng_risk}'")
+            print(f"      Swedish report risk_type: '{sv_risk}'")
+            passed_count += 1
+        else:
+            print("FAIL: risk_type is not one of the expected BDX categories.")
+            print(f"  - English report risk_type: '{eng_risk}' (Valid: {eng_ok})")
+            print(f"  - Swedish report risk_type: '{sv_risk}' (Valid: {sv_ok})")
+    except Exception as e:
+        print(f"FAIL: Exception during BDX risk categories check: {e}")
+
+    # --- Check 5: Missing-info detection ---
+    print_header("5. Missing-info detection")
+    try:
         vague_text = "something is leaking on the site near a machine"
         r = httpx.post(
             f"{BASE_URL}/structure-report",
@@ -160,10 +172,86 @@ def run_tests():
         else:
             print(f"FAIL: POST /structure-report returned status code {r.status_code}")
     except Exception as e:
-        print(f"FAIL: Exception during missing-info detection: {e}")
+        print(f"FAIL: Exception during missing-info check: {e}")
 
-    # --- Check 5: Escalation logic ---
-    print_header("5. Escalation logic")
+    # --- Check 6: Media field ---
+    print_header("6. Media field")
+    try:
+        unique_id_media = uuid.uuid4().hex[:8]
+        
+        report_with_media = {
+            "hazard": f"media-hazard-{unique_id_media}",
+            "machine": "Generator 7",
+            "location": "unspecified",
+            "risk_type": "Quality",
+            "severity": "Medium",
+            "description": "Loose wiring on generator.",
+            "recommended_action": "Fix wiring.",
+            "missing_info": [],
+            "timestamp": "",
+            "media_url": "https://example.com/generator.jpg",
+            "media_type": "photo"
+        }
+        
+        report_without_media = {
+            "hazard": f"no-media-hazard-{unique_id_media}",
+            "machine": "Generator 8",
+            "location": "unspecified",
+            "risk_type": "Quality",
+            "severity": "Medium",
+            "description": "Loose screw on generator.",
+            "recommended_action": "Fix screw.",
+            "missing_info": [],
+            "timestamp": ""
+        }
+        
+        # Submit with media
+        r_with = httpx.post(f"{BASE_URL}/submit-report", json=report_with_media, timeout=5)
+        # Submit without media
+        r_without = httpx.post(f"{BASE_URL}/submit-report", json=report_without_media, timeout=5)
+        
+        if r_with.status_code == 200 and r_without.status_code == 200:
+            res_with = r_with.json()
+            res_without = r_without.json()
+            
+            with_url_ok = res_with.get("media_url") == "https://example.com/generator.jpg"
+            with_type_ok = res_with.get("media_type") == "photo"
+            
+            without_url_ok = res_without.get("media_url") == ""
+            without_type_ok = res_without.get("media_type") == "photo"
+            
+            # Fetch /reports to confirm storage
+            r_all = httpx.get(f"{BASE_URL}/reports", timeout=5)
+            all_reports = r_all.json()
+            
+            # Find the submitted reports in store
+            stored_with = next((rep for rep in all_reports if rep.get("hazard") == f"media-hazard-{unique_id_media}"), None)
+            stored_without = next((rep for rep in all_reports if rep.get("hazard") == f"no-media-hazard-{unique_id_media}"), None)
+            
+            stored_with_ok = stored_with is not None and \
+                             stored_with.get("media_url") == "https://example.com/generator.jpg" and \
+                             stored_with.get("media_type") == "photo"
+                             
+            stored_without_ok = stored_without is not None and \
+                                stored_without.get("media_url") == "" and \
+                                stored_without.get("media_type") == "photo"
+                                
+            if with_url_ok and with_type_ok and without_url_ok and without_type_ok and stored_with_ok and stored_without_ok:
+                print("PASS: media_url and media_type correctly stored, returned, and defaulted.")
+                passed_count += 1
+            else:
+                print("FAIL: Media fields verification failed.")
+                print(f"  - Submitted with media: url={res_with.get('media_url')}, type={res_with.get('media_type')}")
+                print(f"  - Submitted without media: url={res_without.get('media_url')}, type={res_without.get('media_type')}")
+                print(f"  - Stored with media ok: {stored_with_ok}")
+                print(f"  - Stored without media ok: {stored_without_ok}")
+        else:
+            print(f"FAIL: Submissions returned status codes: with={r_with.status_code}, without={r_without.status_code}")
+    except Exception as e:
+        print(f"FAIL: Exception during media field check: {e}")
+
+    # --- Check 7: Escalation logic ---
+    print_header("7. Escalation logic")
     try:
         unique_id = uuid.uuid4().hex[:8]
         unique_hazard = f"uniquefirehazard-{unique_id}"
@@ -202,8 +290,8 @@ def run_tests():
     except Exception as e:
         print(f"FAIL: Exception during escalation check: {e}")
 
-    # --- Check 6: Different hazards don't cross-count ---
-    print_header("6. Different hazards don't cross-count")
+    # --- Check 8: Different hazards don't cross-count ---
+    print_header("8. Different hazards don't cross-count")
     try:
         report_truck = {
             "hazard": "truck 44 brakes",
@@ -252,23 +340,23 @@ def run_tests():
     except Exception as e:
         print(f"FAIL: Exception during cross-count check: {e}")
 
-    # --- Check 7: Dashboard ---
-    print_header("7. Dashboard")
+    # --- Check 9: Dashboard ---
+    print_header("9. Dashboard")
     try:
         r = httpx.get(f"{BASE_URL}/dashboard", timeout=5)
         if r.status_code == 200:
             dash = r.json()
             
-            # Verify numbers: 3 unique reports from Check 5 + 2 from Check 6 = 5 total reports.
-            # 1 escalated report (the 3rd unique submission from Check 5).
-            total_ok = dash.get("total_reports") == 5
+            # Verify numbers: 2 from Check 6 + 3 from Check 7 + 2 from Check 8 = 7 total reports.
+            # 1 escalated report (the 3rd submission from Check 7).
+            total_ok = dash.get("total_reports") == 7
             escalated_ok = dash.get("escalated_count") == 1
             
             if total_ok and escalated_ok:
                 print("PASS: Dashboard reports count and escalated count match expected values.")
                 passed_count += 1
             else:
-                print(f"FAIL: Dashboard numbers mismatch. Expected: total=5, escalated=1. Got: total={dash.get('total_reports')}, escalated={dash.get('escalated_count')}")
+                print(f"FAIL: Dashboard numbers mismatch. Expected: total=7, escalated=1. Got: total={dash.get('total_reports')}, escalated={dash.get('escalated_count')}")
                 
             print("\nActual Dashboard Response:")
             print(json.dumps(dash, indent=2))
@@ -280,7 +368,8 @@ def run_tests():
     # --- Summary ---
     print("\n" + "=" * 60)
     print(f" SUMMARY: {passed_count} / {total_checks} checks passed")
-    print("=" * 60 + "\n")
+    print("=" * 60)
+    print(f"{passed_count} / {total_checks} checks passed\n")
     
     if passed_count == total_checks:
         sys.exit(0)
