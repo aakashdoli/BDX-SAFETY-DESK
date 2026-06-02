@@ -87,7 +87,9 @@ class StructuredReport(BaseModel):
     recommended_action: str
     missing_info: list = []
     timestamp: str = ""
-    photo_url: str = ""
+    media_url: str = ""
+    media_type: str = "photo"
+
 
 
 
