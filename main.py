@@ -24,20 +24,20 @@ app.add_middleware(
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 MODEL = "google/gemini-2.5-flash"
 
-_LANGUAGE_INSTRUCTION = {
-    "en": (
-        "Write the hazard, description, and recommended_action fields in English."
-    ),
-    "sv": (
-        "Write the hazard, description, and recommended_action fields in Swedish. "
-        "Keep risk_type and severity in English exactly as specified — they are fixed category labels."
-    ),
+_LANGUAGE_NAMES = {
+    "en": "English",
+    "sv": "Swedish",
+    "fi": "Finnish",
+    "pl": "Polish",
+    "lv": "Latvian",
+    "et": "Estonian",
 }
 
 _SYSTEM_PROMPT_TEMPLATE = """You are a workplace safety officer. A field worker has spoken a risk observation into their phone.
 Your job is to extract and structure that rough, incomplete spoken text into a formal safety report.
 
-LANGUAGE RULE: {language_instruction}
+LANGUAGE RULE: Write the hazard, description, and recommended_action fields in {language_name}.
+Keep risk_type and severity in English exactly as specified — they are fixed category labels regardless of language.
 
 Fill in what you can reasonably infer from context. For fields you cannot determine, use "unspecified".
 
@@ -68,8 +68,8 @@ severity guidelines:
 
 
 def _build_system_prompt(lang: str) -> str:
-    instruction = _LANGUAGE_INSTRUCTION.get(lang, _LANGUAGE_INSTRUCTION["en"])
-    return _SYSTEM_PROMPT_TEMPLATE.format(language_instruction=instruction)
+    language_name = _LANGUAGE_NAMES.get(lang, "English")
+    return _SYSTEM_PROMPT_TEMPLATE.format(language_name=language_name)
 
 
 class ReportRequest(BaseModel):

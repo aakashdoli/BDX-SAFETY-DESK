@@ -27,7 +27,12 @@ RAW_TEXT = (
 
 
 def test_structure_report():
-    for lang, header in (("en", "=== ENGLISH ==="), ("sv", "=== SWEDISH ===")):
+    cases = [
+        ("en", "=== ENGLISH ==="),
+        ("sv", "=== SWEDISH ==="),
+        ("pl", "=== POLISH ==="),
+    ]
+    for lang, header in cases:
         print(f"\n{header}")
         r = httpx.post(
             f"{BASE_URL}/structure-report",
